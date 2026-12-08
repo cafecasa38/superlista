@@ -91,6 +91,7 @@ main{padding:14px 12px 0}
 .add input:focus{border-color:var(--accent);outline:none}
 .btn-primary{height:48px;padding:0 18px;border-radius:12px;background:var(--accent);color:var(--on-accent);font-weight:650;display:flex;align-items:center;gap:6px}
 .btn-primary:active{background:var(--accent-press)}
+.btn-primary:disabled{background:var(--surface-2);color:var(--text-3);cursor:default}
 .btn-ghost{display:flex;align-items:center;justify-content:center;gap:6px;height:48px;padding:0 16px;border-radius:12px;border:1px solid var(--line);font-weight:600;color:var(--text-2)}
 .btn-danger{display:flex;align-items:center;justify-content:center;gap:6px;height:48px;padding:0 16px;border-radius:12px;background:var(--danger-soft);color:var(--danger);font-weight:650}
 
@@ -578,8 +579,8 @@ function menuSheet(){
     <div class="sep"></div>
     ${cat ? `<button type="button" class="row" data-m="rename">${icon("edit")}Renomear aba ${capCat}</button>
     <button type="button" class="row danger" data-m="delcat">${icon("trash")}Apagar aba ${capCat}</button><div class="sep"></div>` : ""}
-    <button type="button" class="row" data-m="export">${icon("down")}Exportar backup (JSON)</button>
-    <button type="button" class="row" data-m="import">${icon("folder")}Importar lista</button>
+    <button type="button" class="row" data-m="export">${icon("down")}Exportar (todas ou uma aba)</button>
+    <button type="button" class="row" data-m="import">${icon("folder")}Importar</button>
     <div class="sep"></div>
     <div class="row" style="cursor:default">${icon("moon")}Tema<div class="themes">
       <button type="button" data-t="system" aria-pressed="${th === "system"}">Auto</button><button type="button" data-t="light" aria-pressed="${th === "light"}">Claro</button><button type="button" data-t="dark" aria-pressed="${th === "dark"}">Escuro</button></div></div>
@@ -634,19 +635,30 @@ function shareSheet(){
 
 /* ============ EXPORTAR / IMPORTAR ============ */
 function exportSheet(){
-  const data = { app:"superlista", v:2, exportedAt:new Date().toISOString(), order:S.order, cats:S.cats, nextId:S.nextId };
-  const name = `superlista_${new Date().toISOString().slice(0,10)}.json`;
-  const file = new File([JSON.stringify(data, null, 1)], name, { type:"application/json" });
-  const canShare = navigator.canShare && navigator.canShare({ files:[file] });
-  openSheet(`<h2>Exportar backup</h2><p class="hint">Gera o arquivo <b>${name}</b> com todas as abas e itens. No outro aparelho, use “Importar lista”.</p>
-    <div class="actions">${canShare ? `<button type="button" class="btn-ghost" id="eShare">${icon("share")}Compartilhar</button>` : ""}
-    <button type="button" class="btn-primary" id="eDown">${icon("down")}Baixar arquivo</button></div>`, root => {
-    root.querySelector("#eDown").onclick = () => {
-      const url = URL.createObjectURL(file), a = document.createElement("a");
-      a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1000); closeSheet(); toast("Backup baixado");
+  const opts = `<option value="">Todas as abas</option>` + S.order.map(c => `<option value="${esc(c)}" ${c === S.active ? "" : ""}>Só a aba ${esc(c)}</option>`).join("");
+  openSheet(`<h2>Exportar</h2><p class="hint">Para quem cuida de uma aba só (ex.: BIA), exporte só aquela aba. Quem receber importa e o resto da lista dele não muda.</p>
+    <label class="field"><span>O que exportar</span><select id="eWhat">${opts}</select></label>
+    <div class="actions"><button type="button" class="btn-ghost" id="eDown">${icon("down")}Baixar</button>
+    <button type="button" class="btn-primary" id="eShare">${icon("share")}Enviar</button></div>`, root => {
+    const build = () => {
+      const only = root.querySelector("#eWhat").value, order = only ? [only] : S.order;
+      const cats = Object.fromEntries(order.map(c => [c, S.cats[c]]));
+      const stamp = new Date().toISOString();
+      const slug = only ? "_" + fold(only).replace(/[^a-z0-9]+/g, "-") : "";
+      const name = `superlista${slug}_${stamp.slice(0,10)}.json`;
+      return new File([JSON.stringify({ app:"superlista", v:2, exportedAt:stamp, partial:!!only, order, cats }, null, 1)], name, { type:"application/json" });
     };
-    root.querySelector("#eShare")?.addEventListener("click", async () => { try { await navigator.share({ files:[file], title:name }); closeSheet(); } catch(e){} });
+    const download = file => {
+      const url = URL.createObjectURL(file), a = document.createElement("a");
+      a.href = url; a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000); closeSheet(); toast("Arquivo baixado");
+    };
+    root.querySelector("#eDown").onclick = () => download(build());
+    root.querySelector("#eShare").onclick = async () => {
+      const file = build();
+      if (navigator.canShare && navigator.canShare({ files:[file] })) { try { await navigator.share({ files:[file], title:file.name }); closeSheet(); } catch(e){} }
+      else { download(file); toast("Este navegador não envia direto: o arquivo foi baixado para você compartilhar"); }
+    };
   });
 }
 // Lê: export novo (v2), export completo do app antigo (appData), {CAT:[...]}, {aba,produto}, [{aba,produto}], CSV
@@ -654,7 +666,7 @@ function parseImport(txt){
   txt = txt.trim(); let j;
   try { j = JSON.parse(txt); } catch(e) { j = null; }
   if (j) {
-    if (j.app === "superlista" && j.cats) return { full:true, ...fromCats(Object.fromEntries((j.order || Object.keys(j.cats)).map(k => [k, j.cats[k] || []]))) };
+    if (j.app === "superlista" && j.cats) return { full:true, when:j.exportedAt, ...fromCats(Object.fromEntries((j.order || Object.keys(j.cats)).map(k => [k, j.cats[k] || []]))) };
     if (j.appData) return { full:true, ...fromCats(j.appData) };
     if (j.aba && j.produto) return { full:false, ...fromCats({ [j.aba]:[{ nome:j.produto, quantidade:j.quantidade }] }) };
     if (Array.isArray(j)) { const g = {}; j.forEach(i => { const c = (typeof i === "object" && (i.aba || i.categoria)) || "IMPORTADOS"; (g[c] ||= []).push(typeof i === "string" ? i : { nome:i.produto || i.nome, quantidade:i.quantidade }); }); return { full:false, ...fromCats(g) }; }
@@ -673,33 +685,44 @@ function parseImport(txt){
   return { full:false, ...fromCats(g) };
 }
 function importSheet(){
-  openSheet(`<h2>Importar lista</h2><p class="hint">Aceita o backup deste app e também o JSON exportado pelo SuperLista antigo.</p>
+  openSheet(`<h2>Importar</h2><p class="hint">Escolha quais abas trazer. As abas marcadas são trocadas pelas do arquivo; as outras ficam como estão.</p>
     <label class="field"><span>Arquivo</span><input type="file" id="iFile" accept=".json,.csv,.txt,application/json,text/csv"></label>
     <label class="field"><span>Ou cole o conteúdo</span><textarea id="iText" placeholder="Cole aqui o JSON ou CSV"></textarea></label>
-    <p class="hint" id="iInfo" aria-live="polite"></p>
+    <p class="hint" id="iInfo" aria-live="polite"></p><div id="iTabs"></div>
     <div class="actions"><button type="button" class="btn-ghost" id="iCancel">Cancelar</button><button type="button" class="btn-primary" id="iGo" disabled>Importar</button></div>`, root => {
     let parsed = null;
-    const info = root.querySelector("#iInfo"), go = root.querySelector("#iGo"), ta = root.querySelector("#iText");
+    const info = root.querySelector("#iInfo"), go = root.querySelector("#iGo"), ta = root.querySelector("#iText"), box = root.querySelector("#iTabs");
+    const picked = () => [...box.querySelectorAll("input:checked")].map(x => x.value);
+    const updateBtn = () => { const n = picked().length; go.disabled = !n; go.textContent = n ? `Importar ${n} ${n === 1 ? "aba" : "abas"}` : "Importar"; };
     const check = () => {
-      parsed = null; go.disabled = true; if (!ta.value.trim()) { info.textContent = ""; return; }
+      parsed = null; box.innerHTML = ""; updateBtn(); if (!ta.value.trim()) { info.textContent = ""; return; }
       try {
         parsed = parseImport(ta.value);
-        const n = parsed.order.reduce((s, c) => s + parsed.cats[c].length, 0);
-        info.textContent = parsed.full ? `Backup completo: ${parsed.order.length} abas, ${n} itens. Vai substituir a lista atual.` : `${n} itens em ${parsed.order.length} abas. Serão somados à lista atual (sem repetir).`;
-        go.disabled = n === 0;
+        const when = parsed.when ? ` · exportado em ${new Date(parsed.when).toLocaleString("pt-BR", { dateStyle:"short", timeStyle:"short" })}` : "";
+        info.textContent = (parsed.full ? "Abas no arquivo" : "Itens novos serão somados à aba (sem repetir)") + when;
+        box.innerHTML = parsed.order.map((c, k) => {
+          const n = parsed.cats[c].length, exists = !!S.cats[c];
+          const what = !exists ? "aba nova" : parsed.full ? "substitui a sua" : "soma à sua";
+          // arquivo de uma aba só: já vem marcada; backup completo: nada marcado, você escolhe
+          const on = parsed.order.length === 1 || !parsed.full;
+          return `<label class="switch"><span>${esc(c)} <small style="color:var(--text-3);font-weight:500">· ${n} ${n === 1 ? "item" : "itens"} · ${what}</small></span><input type="checkbox" value="${esc(c)}" ${on ? "checked" : ""}></label>`;
+        }).join("");
+        box.querySelectorAll("input").forEach(x => x.addEventListener("change", updateBtn));
+        updateBtn();
       } catch(e) { info.textContent = e.message; }
     };
     ta.addEventListener("input", check);
     root.querySelector("#iFile").addEventListener("change", e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { ta.value = t; check(); }); });
     root.querySelector("#iCancel").onclick = closeSheet;
     go.onclick = () => {
-      if (!parsed) return; const p = parsed; closeSheet();
-      if (p.full) withUndo("Lista importada", () => { S.order = p.order; S.cats = p.cats; S.active = p.order[0] || ""; });
-      else withUndo("Itens importados", () => {
-        for (const c of p.order) {
+      if (!parsed) return; const p = parsed, chosen = picked(); if (!chosen.length) return; closeSheet();
+      withUndo(chosen.length === 1 ? `Aba ${chosen[0]} importada` : `${chosen.length} abas importadas`, () => {
+        for (const c of chosen) {
           if (!S.cats[c]) { S.cats[c] = []; S.order.push(c); }
-          for (const it of p.cats[c]) if (!S.cats[c].some(x => fold(x.nome) === fold(it.nome))) S.cats[c].push(it);
+          if (p.full) S.cats[c] = p.cats[c];
+          else for (const it of p.cats[c]) if (!S.cats[c].some(x => fold(x.nome) === fold(it.nome))) S.cats[c].push(it);
         }
+        if (chosen.length === 1) S.active = chosen[0];
       });
     };
   });

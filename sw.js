@@ -1,5 +1,5 @@
 // SuperLista — service worker (offline). Ao publicar uma versão nova, mude VERSION.
-const VERSION = "superlista-v2.0.0";
+const VERSION = "superlista-v2.1.0";
 const FILES = ["./", "./index.html", "./manifest.webmanifest",
   "./icons/icon-192.png", "./icons/icon-512.png", "./icons/icon-maskable-512.png", "./icons/apple-touch-icon.png"];
 
